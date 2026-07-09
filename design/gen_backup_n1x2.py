@@ -14,8 +14,8 @@ N = str(len(issue["themes"]))
 MARK = "PAINWEEKLY"
 
 
-def src(t):
-    s = t["source"]
+def src(m):
+    s = m.get("source", "")
     return s.split(" ", 1)[1] if s[:1] in "\U0001F534\U0001F7E0" else s
 
 
@@ -32,8 +32,9 @@ h1{font-size:39px;font-weight:800;letter-spacing:-.8px;line-height:1.05;margin:2
 .promise{font-size:16px;line-height:1.5;color:var(--soft);max-width:40ch}
 .promise b{color:var(--ink);font-weight:700;box-shadow:inset 0 -8px 0 rgba(232,64,47,.16)}
 .hr{border-top:3px solid var(--ink);margin:28px 0 0}
-.item{padding:30px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:46px 1fr;gap:10px 14px}
-.num{grid-row:1/5;font:800 17px/1 ui-monospace,monospace;color:var(--acc);padding-top:5px}
+.item{padding:30px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:46px 1fr;gap:0 14px}
+.num{font:800 17px/1 ui-monospace,monospace;color:var(--acc);padding-top:5px}
+.body h2{margin:10px 0 4px}
 .kick{display:flex;gap:8px;flex-wrap:wrap;font:700 10.5px/1 ui-monospace,monospace;letter-spacing:.8px;text-transform:uppercase}
 .chip{border:1.5px solid var(--ink);padding:4px 8px;color:var(--ink)}
 .chip.cnt{background:var(--acc);border-color:var(--acc);color:#fff}
@@ -43,6 +44,8 @@ blockquote::before{content:"\\201C"}blockquote::after{content:"\\201D"}
 .go{display:inline-block;color:var(--ink);text-decoration:none;
  font:700 12px/1 ui-monospace,monospace;letter-spacing:.5px;text-transform:uppercase;
  border-bottom:2px solid var(--acc);padding-bottom:2px}
+.pain{margin-top:14px}
+.pain .pt{font-weight:700;font-size:15px;margin-bottom:6px}
 .foot{margin-top:34px;font-size:13px;line-height:1.7;color:var(--faint)}
 .foot .cta{color:var(--ink);font-size:16px;font-weight:700;margin-bottom:8px}
 .foot .cta b{color:var(--acc)}
@@ -52,24 +55,30 @@ blockquote::before{content:"\\201C"}blockquote::after{content:"\\201D"}
 def rows():
     out = []
     for i, t in enumerate(issue["themes"], 1):
-        c = ('<span class="chip cnt">%d&times; reported</span>' % t["count"]) if t.get("count", 1) > 1 else ""
+        # honest counter: posts in the topic, every counted post visible with its own link
+        c = ('<div class="kick"><span class="chip cnt">%d posts</span></div>' % t["count"]) if t.get("count", 1) > 1 else ""
+        blocks = []
+        for m in t.get("members", []):
+            pain = (m.get("pain") or "").strip()
+            title = ('<div class="pt">%s</div>' % e(pain)) if pain and pain != t["label"] else ""
+            blocks.append('<div class="pain">%s<blockquote>%s</blockquote>'
+                          '<a class="go" href="%s">%s &#8599;</a></div>'
+                          % (title, e(m.get("quote", "")), e(m.get("url", "")), e(src(m) or "Source")))
         out.append(
             '<article class="item"><div class="num">%02d</div>'
-            '<div class="kick"><span class="chip">%s</span>%s</div>'
-            '<h2>%s</h2><blockquote>%s</blockquote>'
-            '<a class="go" href="%s">Source &#8599;</a></article>'
-            % (i, e(src(t)), c, e(t["label"]), e(t["quote"]), e(t["url"])))
+            '<div class="body">%s<h2>%s</h2>%s</div></article>'
+            % (i, c, e(t["label"]), "".join(blocks)))
     return "\n".join(out)
 
 
 inner = ('<div class="brand"><span class="m">&#9670; ' + MARK + '</span>'
          '<span class="e">week ' + W + '</span></div>'
          '<h1>What the dev community<br>is struggling with</h1>'
-         '<p class="promise">Top-' + N + ' pains of the week from Reddit and Hacker News. Each one is '
+         '<p class="promise">Top-' + N + ' topics of the week from Reddit and Hacker News. Every pain is '
          'a <b>verbatim quote</b> from the post. No paraphrase, no promo.</p>'
          '<div class="hr"></div>' + rows() +
          '<footer class="foot"><div class="cta">Useful? Comes out <b>every week</b>.</div>'
-         'Method: verbatim quote from the post body, promo filtered out, similar pains grouped into themes.</footer>')
+         'Method: verbatim quote from the post body, promo filtered out, posts grouped into topic sections.</footer>')
 
 s = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
      '<meta name="viewport" content="width=device-width,initial-scale=1">'

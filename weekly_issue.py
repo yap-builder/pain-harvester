@@ -36,12 +36,17 @@ def identity_themes(pains):
              "members": [i]} for i, p in enumerate(pains)]
 
 
-THEME_PROMPT = """You group developer pain points into themes.
+THEME_PROMPT = """You group developer pain points into topic sections.
 Below are numbered pains (a short label + a verbatim proof quote). Group pains that
-describe THE SAME underlying problem. Return ONLY a JSON array:
-[{"theme": "<short label in English, 3-7 words>", "members": [<ids>]}]
+belong to the same TOPIC AREA — the pains inside a section may differ, they just have
+to be about the same theme. Return ONLY a JSON array:
+[{"theme": "<short topic label in English, 2-5 words>", "members": [<ids>]}]
 Rules: every id appears in AT MOST one group; a pain with no sibling = its own group;
-do not invent ids; do not merge unrelated pains.
+do not invent ids; do not force unrelated pains into one topic.
+The topic label must name a CONCRETE theme area (e.g. "client acquisition",
+"AI API costs", "PDF parsing for RAG"), NEVER a vague catch-all bucket
+("Growth Challenges", "Strategic Issues", "Various Problems"). If the only honest
+label is a catch-all, the pains are unrelated — keep them in separate groups.
 
 PAINS:
 """
@@ -53,6 +58,17 @@ def build_theme_prompt(pains):
         parts.append("### PAIN %d\n%s\n%s\n"
                      % (i, (p.get("ai_reason") or "")[:200], (p.get("evidence_quote") or "")[:300]))
     return "\n".join(parts)
+
+
+# words that betray a catch-all bucket, not a shared pain (W28: "Growth & Scaling Challenges"
+# hid a job ad and a happy review under one counter)
+_BUCKET_WORDS = {"challenges", "issues", "problems", "struggles", "management",
+                 "optimization", "constraints", "uncertainty", "general", "misc", "various"}
+
+
+def is_bucket_label(label):
+    words = {w.strip(".,&/") for w in (label or "").lower().split()}
+    return bool(words & _BUCKET_WORDS)
 
 
 def validate_themes(raw, n):
@@ -70,7 +86,7 @@ def validate_themes(raw, n):
                 ms.append(m)
         # ids are marked covered ONLY if the group is kept: members of a dropped
         # (unnamed) group must go to the identity fallback, not vanish from the issue.
-        if label and ms:
+        if label and ms and not is_bucket_label(label):
             seen.update(ms)
             out.append({"label": label, "members": ms})
     uncovered = [i for i in range(n) if i not in seen]
@@ -91,39 +107,36 @@ def build_themes(pains, use_ai=True, runner=run_claude):
         return identity_themes(pains)
 
 
-def representative(theme, pains):
-    """Strongest member of the theme: max (ai_score, heuristic score)."""
-    best = max(theme["members"],
-               key=lambda i: ((pains[i].get("ai_score") or 0), pains[i].get("score", 0)))
-    return pains[best]
-
-
 def issue_data(pains, themes, top_n=TOP_N, week=""):
-    """Top-N themes: more people → higher; on a tie — the sharper pain wins."""
+    """Top-N topic sections: more posts → higher; on a tie — the sharper pain wins.
+    Every member keeps its own quote+link — the counter counts POSTS IN THE TOPIC,
+    it never claims the pains are the same, so every counted post must be visible."""
     ordered = sorted(themes, key=lambda t: (
         -len(t["members"]),
         -max((pains[i].get("ai_score") or 0) for i in t["members"])))
     out = []
     for t in ordered[:top_n]:
-        rep = representative(t, pains)
-        out.append({"label": t["label"], "count": len(t["members"]),
-                    "quote": rep.get("evidence_quote", ""), "url": rep.get("url", ""),
-                    "source": source_label(rep), "ai_score": rep.get("ai_score"),
-                    # proof for the counter: "N×" is verifiable only if group members are named (URL of each)
-                    "members": [{"url": pains[i].get("url", ""),
-                                 "source": source_label(pains[i])} for i in t["members"]]})
+        ms = sorted(t["members"],
+                    key=lambda i: (-(pains[i].get("ai_score") or 0), -pains[i].get("score", 0)))
+        out.append({"label": t["label"], "count": len(ms),
+                    "members": [{"pain": (pains[i].get("ai_reason") or "").strip(),
+                                 "quote": pains[i].get("evidence_quote", ""),
+                                 "url": pains[i].get("url", ""),
+                                 "source": source_label(pains[i]),
+                                 "ai_score": pains[i].get("ai_score")} for i in ms]})
     return {"week": week, "pains_total": len(pains), "themes": out}
 
 
 def render_txt(issue):
     """Digest for DM: bare facts, quotes, links. Not a word in the first person."""
-    lines = ["What the dev community is struggling with, week %s — top-%d pains, each with a verbatim quote:"
+    lines = ["What the dev community is struggling with, week %s — top-%d topics, every pain with a verbatim quote:"
              % (issue["week"], len(issue["themes"])), ""]
     for i, t in enumerate(issue["themes"], 1):
-        cnt = (" (%d people reported this)" % t["count"]) if t["count"] > 1 else ""
+        cnt = (" — %d posts" % t["count"]) if t["count"] > 1 else ""
         lines.append("%d. %s%s" % (i, t["label"], cnt))
-        lines.append('   "%s"' % t["quote"])
-        lines.append("   %s" % t["url"])
+        for m in t["members"]:
+            lines.append('   "%s"' % m["quote"])
+            lines.append("   %s" % m["url"])
         lines.append("")
     return "\n".join(lines)
 
@@ -168,6 +181,9 @@ blockquote::before{content:"\\201C"}blockquote::after{content:"\\201D"}
 .foot details.leg[open] summary{border-bottom:1.5px solid var(--line)}
 .foot details.leg ul{margin:0;padding:10px 12px 12px 28px;line-height:1.8;color:var(--soft)}
 .foot details.leg b{color:var(--ink)}
+.back{color:var(--faint);text-decoration:none;font:700 11px/1 ui-monospace,monospace;letter-spacing:1px;text-transform:uppercase}
+.pain{margin-top:18px}
+.pain .pt{font-weight:700;font-size:15px;margin-bottom:6px}
 """
 
 
@@ -185,32 +201,43 @@ def render_html(issue):
     n = len(issue["themes"])
     items = []
     for i, t in enumerate(issue["themes"], 1):
-        cnt = (' &middot; <span class="cnt">%d&times; reported</span>' % t["count"]) if t.get("count", 1) > 1 else ""
+        # the counter counts posts in the topic — every counted post is on the page
+        # with its own quote and link, so the number needs no extra proof block
+        cnt = (' &middot; <span class="cnt">%d posts</span>' % t["count"]) if t.get("count", 1) > 1 else ""
+        blocks = []
+        for m in t.get("members", []):
+            pain = (m.get("pain") or "").strip()
+            # identity-fallback sections are titled by the pain itself — don't repeat it
+            title = ('<div class="pt">%s</div>' % e(pain)) if pain and pain != t["label"] else ""
+            blocks.append(
+                '<div class="pain">%s<blockquote>%s</blockquote>'
+                '<a class="go" href="%s">%s &#8599;</a></div>'
+                % (title, e(m.get("quote", "")), e(safe_url(m.get("url", ""))),
+                   e(strip_src_emoji(m.get("source", "")) or "Source")))
         items.append(
             '<article class="item">'
-            '<div class="kick"><span class="n">%02d</span> &middot; %s%s</div>'
-            '<h2>%s</h2><blockquote>%s</blockquote>'
-            '<a class="go" href="%s">Source &#8599;</a></article>'
-            % (i, e(strip_src_emoji(t.get("source", ""))), cnt,
-               e(t["label"]), e(t.get("quote", "")), e(safe_url(t.get("url", "")))))
+            '<div class="kick"><span class="n">%02d</span>%s</div>'
+            '<h2>%s</h2>%s</article>'
+            % (i, cnt, e(t["label"]), "".join(blocks)))
     head = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>%s · week %s</title><style>%s</style></head><body><div class="wrap">'
             % (WORDMARK, week, _BRUTAL_CSS))
-    top = ('<div class="brand"><span class="m">&#9670; %s</span>'
+    top = ('<div class="brand"><a class="back" href="/">&#8592; back</a>'
+           '<span class="m">&#9670; %s</span>'
            '<span class="e">week %s</span></div>'
            '<h1>What the dev community<br>is struggling with</h1>'
-           '<p class="promise">Top-%d pains of the week from Reddit and Hacker News. Each one is '
+           '<p class="promise">Top-%d topics of the week from Reddit and Hacker News. Every pain is '
            'a <b>verbatim quote</b> from the post. No paraphrase, no promo.</p>'
            '<div class="hr"></div>'
            % (WORDMARK, week, n))
     foot = ('<footer class="foot"><div class="cta">Useful? Comes out <b>every week</b>.</div>'
-            'Method: verbatim quote from the post body, promo filtered out, similar pains grouped into themes.'
+            'Method: verbatim quote from the post body, promo filtered out, posts grouped into topic sections.'
             '<details class="leg"><summary>how to read this page</summary><ul>'
-            '<li><b>theme title</b> — a label, grouped by AI</li>'
+            '<li><b>topic title</b> — a theme area, grouped by AI</li>'
+            '<li><b>N posts</b> — how many posts fall into this topic; each is on the page with its own link</li>'
             '<li><b>quote</b> — word-for-word from the post body, not a paraphrase</li>'
-            '<li><b>N&times; reported</b> — how many people wrote about the same thing</li>'
-            '<li><b>Source</b> — link to the real post</li>'
+            '<li><b>link under a quote</b> — the real post</li>'
             '</ul></details></footer>')
     return head + top + "\n".join(items) + foot + "</div></body></html>"
 

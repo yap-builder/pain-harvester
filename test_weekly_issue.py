@@ -13,6 +13,10 @@ P = [
      "url": "https://c", "ai_score": 3, "score": 2, "sources": ["SaaS"]},
 ]
 
+# the honest-counter contract: the page/digest never claims "same pain × N",
+# only "N posts in this topic"
+BANNED = re.compile(r"(?i)reported|same pain|same thing|&times;|(\d+)\s*×")
+
 
 class TestIdentityThemes(unittest.TestCase):
     def test_one_theme_per_pain_with_reason_label(self):
@@ -21,36 +25,61 @@ class TestIdentityThemes(unittest.TestCase):
         self.assertEqual(ts[0], {"label": "PDF parsing for RAG is painful", "members": [0]})
 
 
-class TestRepresentative(unittest.TestCase):
-    def test_picks_max_ai_score_then_heuristic(self):
-        theme = {"label": "sales", "members": [1, 2]}
-        self.assertEqual(w.representative(theme, P)["url"], "https://b")
-
-
 class TestIssueData(unittest.TestCase):
     def test_sorts_by_count_then_score_and_caps_top_n(self):
         themes = [{"label": "solo", "members": [0]},
                   {"label": "sales", "members": [1, 2]}]
         issue = w.issue_data(P, themes, top_n=1, week="2026-W27")
         self.assertEqual(len(issue["themes"]), 1)
-        self.assertEqual(issue["themes"][0]["label"], "sales")   # 2 people > 1
+        self.assertEqual(issue["themes"][0]["label"], "sales")   # bigger section first
         self.assertEqual(issue["themes"][0]["count"], 2)
-        self.assertEqual(issue["themes"][0]["quote"], "I keep losing deals")
 
-    def test_quote_and_url_come_from_source_item(self):
+    def test_every_member_carries_its_own_quote_url_and_pain(self):
+        themes = [{"label": "sales", "members": [1, 2]}]
+        issue = w.issue_data(P, themes, top_n=5, week="2026-W27")
+        ms = issue["themes"][0]["members"]
+        self.assertEqual(len(ms), 2)
+        # sorted by ai_score desc: pain 1 (4) before pain 2 (3)
+        self.assertEqual([m["url"] for m in ms], ["https://b", "https://c"])
+        self.assertEqual(ms[0]["quote"], "I keep losing deals")
+        self.assertEqual(ms[1]["quote"], "no one replies to my cold emails")
+        self.assertEqual(ms[0]["pain"], "founders cannot sell")
+        self.assertTrue(all(m.get("source") for m in ms))
+
+    def test_count_equals_member_count(self):
+        themes = [{"label": "sales", "members": [1, 2]}]
+        issue = w.issue_data(P, themes, top_n=5, week="2026-W27")
+        t = issue["themes"][0]
+        self.assertEqual(t["count"], len(t["members"]))
+
+    def test_urls_come_from_source_items(self):
         issue = w.issue_data(P, w.identity_themes(P), top_n=5, week="2026-W27")
-        urls = {t["url"] for t in issue["themes"]}
+        urls = {m["url"] for t in issue["themes"] for m in t["members"]}
         self.assertTrue(urls <= {"https://a", "https://b", "https://c"})
 
 
 class TestRenderTxt(unittest.TestCase):
-    def test_no_first_person_and_has_quotes_urls(self):
-        issue = w.issue_data(P, w.identity_themes(P), top_n=5, week="2026-W27")
-        txt = w.render_txt(issue)
-        self.assertIn("I keep losing deals", txt)      # the quote (its "I" belongs to the pain author, ok)
-        self.assertIn("https://b", txt)
-        # framing: a service, not first person. Gate on WORD boundaries, not substrings,
-        # and only on frame lines (quote/url lines are indented — the quote's own "I" is fine).
+    def _issue(self):
+        themes = [{"label": "client acquisition", "members": [1, 2]},
+                  {"label": "PDF parsing", "members": [0]}]
+        return w.issue_data(P, themes, top_n=5, week="2026-W27")
+
+    def test_all_quotes_and_urls_present(self):
+        txt = w.render_txt(self._issue())
+        for q in ("I keep losing deals", "no one replies to my cold emails",
+                  "spent 3 weeks fighting PDF tables"):
+            self.assertIn(q, txt)
+        for u in ("https://a", "https://b", "https://c"):
+            self.assertIn(u, txt)
+
+    def test_counter_is_posts_in_topic_not_same_pain(self):
+        txt = w.render_txt(self._issue())
+        self.assertIn("2 posts", txt)
+        self.assertIsNone(BANNED.search(txt), "digest must not claim same-pain counting")
+
+    def test_no_first_person_in_framing(self):
+        txt = w.render_txt(self._issue())
+        # framing: a service, not first person. Quote/url lines are indented — skip them.
         frame = " ".join(l for l in txt.splitlines() if not l.startswith("   "))
         self.assertIsNone(re.search(r"(?i)\b(i|my|me|we|our)\b", frame),
                           "the issue framing must not contain first person")
@@ -64,6 +93,25 @@ class TestValidateThemes(unittest.TestCase):
         themes, uncovered = w.validate_themes(raw, n=3)
         self.assertEqual(themes, [{"label": "sales", "members": [1, 2]}])
         self.assertEqual(uncovered, [0])
+
+    def test_generic_bucket_label_dropped_to_identity(self):
+        # W28 leak: "Growth & Scaling Challenges" was a catch-all bucket hiding a job ad and a happy review
+        raw = [{"theme": "Growth & Scaling Challenges", "members": [0, 1]}]
+        themes, uncovered = w.validate_themes(raw, 2)
+        self.assertEqual(themes, [])
+        self.assertEqual(uncovered, [0, 1])   # members fall back to their own sections
+
+    def test_concrete_topic_label_kept(self):
+        raw = [{"theme": "client acquisition", "members": [0, 1]}]
+        themes, uncovered = w.validate_themes(raw, 2)
+        self.assertEqual(len(themes), 1)
+        self.assertEqual(uncovered, [])
+
+    def test_theme_prompt_asks_for_topics_not_same_pain(self):
+        p = w.build_theme_prompt([{"ai_reason": "x", "evidence_quote": "y"}])
+        self.assertIn("TOPIC", p)                 # sections are topics…
+        self.assertNotIn("THE SAME", p)           # …not "the same pain" claims
+        self.assertIn("catch-all", p)             # vague bucket labels still banned
 
     def test_empty_or_unlabeled_groups_dropped(self):
         themes, uncovered = w.validate_themes([{"theme": "", "members": [0]}], n=1)
@@ -80,30 +128,51 @@ class TestBuildThemesFallback(unittest.TestCase):
 
 
 class TestRenderHtml(unittest.TestCase):
-    def _issue(self, quote):
-        themes = [{"label": "sales pain", "count": 2, "quote": quote,
-                   "url": "https://x", "source": "🔴 r/SaaS", "ai_score": 5}]
+    def _issue(self, quote='he said <b>"ship"</b> & it broke'):
+        themes = [{"label": "client acquisition", "count": 2, "members": [
+            {"pain": "founders cannot sell", "quote": quote,
+             "url": "https://x", "source": "🔴 r/SaaS", "ai_score": 5},
+            {"pain": "cold email is dead", "quote": "no one replies to my cold emails",
+             "url": "https://y", "source": "🟠 HN", "ai_score": 4}]}]
         return {"week": "2026-W27", "pains_total": 2, "themes": themes}
 
     def test_quote_present_and_escaped_no_js(self):
-        page = w.render_html(self._issue('he said <b>"ship"</b> & it broke'))
+        page = w.render_html(self._issue())
         self.assertIn("&lt;b&gt;", page)                 # dangerous html is escaped
         self.assertNotIn('<b>"ship"', page)              # no raw html from the data
         self.assertNotIn("<script", page.lower())        # no JS (the phone rule)
         self.assertNotIn("http-equiv", page.lower())     # no meta-refresh
-        self.assertIn("https://x", page)                 # link comes from the source
-        self.assertIn("2&times; reported", page)         # counter for a multi-person theme (html entity)
         self.assertIn("<details", page)                  # legend is a native details (no JS)
-        self.assertIn("how to read this page", page)   # collapsed legend is in place
+        self.assertIn("how to read this page", page)     # collapsed legend is in place
+
+    def test_every_pain_in_section_has_quote_and_link(self):
+        page = w.render_html(self._issue(quote="real pain here"))
+        self.assertIn("real pain here", page)
+        self.assertIn("no one replies to my cold emails", page)
+        self.assertIn("https://x", page)
+        self.assertIn("https://y", page)
+
+    def test_counter_is_posts_never_same_pain(self):
+        page = w.render_html(self._issue(quote="real pain here"))
+        self.assertIn("2 posts", page)
+        self.assertIsNone(BANNED.search(page), "page must not claim same-pain counting")
+
+    def test_single_post_section_has_no_counter(self):
+        issue = self._issue(quote="real pain here")
+        issue["themes"][0]["count"] = 1
+        issue["themes"][0]["members"] = issue["themes"][0]["members"][:1]
+        page = w.render_html(issue)
+        self.assertNotIn("1 posts", page)
+        self.assertNotIn("1 post", page)                 # a single post needs no counter
+
+    def test_back_link_to_hub(self):
+        page = w.render_html(self._issue(quote="real pain here"))
+        self.assertIn('href="/"', page)                  # way back to the :8772 hub
 
     def test_source_emoji_stripped(self):
-        page = w.render_html(self._issue("real pain here"))
+        page = w.render_html(self._issue(quote="real pain here"))
         self.assertIn("r/SaaS", page)
         self.assertNotIn("🔴", page)                      # colored dot stripped in the N2 skin
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestSafeUrl(unittest.TestCase):
@@ -118,12 +187,5 @@ class TestSafeUrl(unittest.TestCase):
         self.assertEqual(w.safe_url(None), "#")
 
 
-class TestMembersProof(unittest.TestCase):
-    def test_count_backed_by_member_urls(self):
-        pains = [{"url": "https://a", "evidence_quote": "q1", "ai_score": 5, "score": 1},
-                 {"url": "https://b", "evidence_quote": "q2", "ai_score": 3, "score": 1}]
-        themes = [{"label": "t", "members": [0, 1]}]
-        issue = w.issue_data(pains, themes, top_n=5, week="2026-W01")
-        t = issue["themes"][0]
-        self.assertEqual(t["count"], len(t["members"]))
-        self.assertEqual([m["url"] for m in t["members"]], ["https://a", "https://b"])
+if __name__ == "__main__":
+    unittest.main()
