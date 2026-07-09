@@ -82,7 +82,8 @@ def merge_verdicts(candidates, verdicts):
 
     Returns (kept, counts). `url` always comes from the source, never from the model.
     """
-    counts = {"kept": 0, "dropped_ai_no": 0, "dropped_no_quote": 0, "dropped_title_echo": 0, "malformed": 0}
+    counts = {"kept": 0, "dropped_ai_no": 0, "dropped_no_quote": 0, "dropped_title_echo": 0,
+              "dropped_not_self_pain": 0, "malformed": 0}
     kept = []
     for v in verdicts:
         if not isinstance(v, dict):
@@ -95,6 +96,11 @@ def merge_verdicts(candidates, verdicts):
         cand = candidates[idx]
         if not bool(v.get("keep")):
             counts["dropped_ai_no"] += 1
+            continue
+        # W28 leak: job ads, happy reviews and off-domain posts slipped past the quote gate;
+        # absent field = old model output → keep (back-compat)
+        if str(v.get("pain_class") or "self-pain") != "self-pain":
+            counts["dropped_not_self_pain"] += 1
             continue
         quote = v.get("evidence_quote", "")
         headline, body = split_headline_body(cand.get("title", ""))
@@ -179,11 +185,20 @@ You judge posts from developer forums (Reddit, Hacker News, StackExchange) for G
 For EACH numbered post below, return one JSON object:
 {"id": <post number>, "keep": <true|false>, "ai_score": <1-5>,
  "reason": "<one short clause, why>",
+ "pain_class": "<self-pain|other>",
  "evidence_quote": "<an EXACT span copied verbatim from that post's text>"}
 
 Rules:
 - keep=true ONLY for a real, specific, currently-felt pain (not a vague wish, not a
   promo/launch, not a generic question).
+- pain_class="self-pain" ONLY when the AUTHOR personally suffers the problem right now
+  AND the author is in our audience: a founder, indie builder or developer with a
+  business/product problem. Everything else is "other", including:
+  * hiring / job ads / offering paid gigs (the author wants workers, not relief),
+  * positive reviews or praise ("this tool is weirdly good") — satisfaction is not pain,
+  * hypothetical or policy discussion questions ("should agents have freedom?"),
+  * model/tool comparison deliberations ("X vs Y, which to pick?"),
+  * pains outside the audience (language learning, fitness, personal life).
 - A post PROMOTING the author's own product/launch (Show HN, "I built…", "roast my…",
   a feature list with emojis) is a promo -> keep=false, even if it mentions a pain.
 - evidence_quote MUST be copied character-for-character from the post — the literal
@@ -480,7 +495,8 @@ def main(argv=None):
         print("input: reddit %d + %s %d = %d candidates" % (len(reddit_cands), hn_lbl, len(hnse_cands), len(cands)))
 
         kept_all = []
-        total = {"kept": 0, "dropped_ai_no": 0, "dropped_no_quote": 0, "dropped_title_echo": 0, "malformed": 0, "batch_errors": 0}
+        total = {"kept": 0, "dropped_ai_no": 0, "dropped_no_quote": 0, "dropped_title_echo": 0,
+                 "dropped_not_self_pain": 0, "malformed": 0, "batch_errors": 0}
         for i in range(0, len(cands), args.batch):
             batch = cands[i:i + args.batch]
             try:
@@ -491,7 +507,8 @@ def main(argv=None):
                 continue
             kept, counts = merge_verdicts(batch, verdicts)
             kept_all.extend(kept)
-            for key in ("kept", "dropped_ai_no", "dropped_no_quote", "dropped_title_echo", "malformed"):
+            for key in ("kept", "dropped_ai_no", "dropped_no_quote", "dropped_title_echo",
+                        "dropped_not_self_pain", "malformed"):
                 total[key] += counts[key]
 
         kept_all.sort(key=lambda x: (-(x.get("ai_score") or 0), -x.get("score", 0)))
@@ -502,9 +519,9 @@ def main(argv=None):
 
         finish_run(runs, run_id, "done", now(), counts=total)
         print("OK: input %d → ✅%d (with quote) · ❌%d AI-no · 🗑%d no quote · "
-              "🪞%d title echo · ⚠️%d malformed · 💥%d errors"
+              "🪞%d title echo · 🙅%d not self-pain · ⚠️%d malformed · 💥%d errors"
               % (len(cands), total["kept"], total["dropped_ai_no"],
-                 total["dropped_no_quote"], total["dropped_title_echo"],
+                 total["dropped_no_quote"], total["dropped_title_echo"], total["dropped_not_self_pain"],
                  total["malformed"], total["batch_errors"]))
         print("files: out/reddit-pain-ai.json + out/reddit-pain-ai.html")
     except Exception as ex:

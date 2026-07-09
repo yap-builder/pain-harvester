@@ -27,6 +27,11 @@ perl -e 'alarm 2400; exec @ARGV' "$PY" reddit_fetch.py || echo "[warn] reddit_fe
   || echo "[warn] fetch_pain (HN/SE) did not update"
 # keep 3 fresh digests, move older ones out of the glob (.bak)
 ls -1t out/*-pain-core20.md 2>/dev/null | tail -n +4 | while read -r f; do mv "$f" "$f.bak"; done
+# 2b. digest → html for the hub link (used to be a one-off, so the hub linked a stale page)
+LATEST_MD=$(ls -1t out/*-pain-core20.md 2>/dev/null | head -1)
+[ -n "$LATEST_MD" ] && "$SYS" digest_to_html.py "$LATEST_MD" --out "${LATEST_MD%.md}.html" \
+  || echo "[warn] digest_to_html did not update"
+ls -1t out/*-pain-core20.html 2>/dev/null | tail -n +4 | while read -r f; do mv "$f" "$f.bak"; done
 
 # 3. heuristic reddit triage → reddit-pain.json
 "$SYS" reddit_build.py || { echo "[err] reddit_build failed"; exit 1; }

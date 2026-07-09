@@ -75,6 +75,33 @@ class TestMergeVerdicts(unittest.TestCase):
         self.assertEqual(kept, [])
         self.assertEqual(counts["dropped_no_quote"], 1)
 
+    def test_drops_pain_class_other(self):
+        # W28 leak: job ad / positive review / off-domain passed the quote gate — needs its own gate
+        verdicts = [{"id": 0, "keep": True, "ai_score": 5, "reason": "x",
+                     "evidence_quote": "onboarding is broken", "pain_class": "other"}]
+        kept, counts = r.merge_verdicts(self.cands, verdicts)
+        self.assertEqual(kept, [])
+        self.assertEqual(counts["dropped_not_self_pain"], 1)
+
+    def test_keeps_pain_class_self(self):
+        verdicts = [{"id": 0, "keep": True, "ai_score": 5, "reason": "x",
+                     "evidence_quote": "onboarding is broken", "pain_class": "self-pain"}]
+        kept, counts = r.merge_verdicts(self.cands, verdicts)
+        self.assertEqual(len(kept), 1)
+
+    def test_missing_pain_class_kept_for_backcompat(self):
+        verdicts = [{"id": 0, "keep": True, "ai_score": 5, "reason": "x",
+                     "evidence_quote": "onboarding is broken"}]
+        kept, counts = r.merge_verdicts(self.cands, verdicts)
+        self.assertEqual(len(kept), 1)
+
+    def test_prompt_demands_pain_class_and_bans_leaks(self):
+        p = r.build_prompt([{"title": "t"}])
+        self.assertIn("pain_class", p)
+        self.assertIn("hiring", p)          # job ads are not pains
+        self.assertIn("positive", p)        # happy reviews are not pains
+        self.assertIn("founder", p)         # audience anchor: founders/devs, not e.g. language learners
+
     def test_ignores_out_of_range_id(self):
         verdicts = [{"id": 99, "keep": True, "ai_score": 5, "reason": "x", "evidence_quote": "onboarding is broken"}]
         kept, counts = r.merge_verdicts(self.cands, verdicts)

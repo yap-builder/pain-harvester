@@ -124,7 +124,8 @@ details[open] summary::before{{content:"▾"}}
 .quote{{color:#adbac7;font-size:13px;margin:6px 0 0;border-left:2px solid #30363d;padding:0 0 0 10px}}
 .meta{{color:#6e7681;font-size:11px;margin-top:6px}}
 </style></head><body>
-<header><h1>{e(title)}</h1>
+<header><a href="/" style="color:#8b949e;text-decoration:none;font-size:12px">&#8592; back</a>
+<h1>{e(title)}</h1>
 <div class="sub">{len(cards)} cards · grouped by phrase · tap a phrase to expand · no scripts</div>
 </header>
 <main>
