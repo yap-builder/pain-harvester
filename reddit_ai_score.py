@@ -502,9 +502,14 @@ def main(argv=None):
             try:
                 verdicts = score_batch(batch, model=args.model)
             except Exception as ex:       # claude unavailable / non-JSON / timeout
-                total["batch_errors"] += 1
-                print("  batch %d-%d: skipped (%s)" % (i, i + len(batch) - 1, str(ex)[:120]))
-                continue
+                # one retry: a one-off failure must not silently drop a whole batch of candidates
+                print("  batch %d-%d: retry after error (%s)" % (i, i + len(batch) - 1, str(ex)[:120]))
+                try:
+                    verdicts = score_batch(batch, model=args.model)
+                except Exception as ex2:
+                    total["batch_errors"] += 1
+                    print("  batch %d-%d: skipped (%s)" % (i, i + len(batch) - 1, str(ex2)[:120]))
+                    continue
             kept, counts = merge_verdicts(batch, verdicts)
             kept_all.extend(kept)
             for key in ("kept", "dropped_ai_no", "dropped_no_quote", "dropped_title_echo",
