@@ -20,7 +20,15 @@ pkill -f "pain-harvester.*reddit_fetch.py" 2>/dev/null && echo "[guard] killed a
 
 # 1. reddit — headless WEBKIT (chromium hits the bot block; an empty collection does NOT touch latest → exit 2)
 #    perl-alarm = hard 40-min ceiling so a hung browser does not eat the night (no timeout on macOS)
-perl -e 'alarm 2400; exec @ARGV' "$PY" reddit_fetch.py || echo "[warn] reddit_fetch did not update latest (proceeding with the previous one)"
+#    a successful night is also kept as a dated copy (~0.3 MB) — latest is overwritten every night.
+#    the archive lives in a subfolder so reddit_build's out/reddit-raw-batch*.json glob does not pick it up.
+if perl -e 'alarm 2400; exec @ARGV' "$PY" reddit_fetch.py; then
+  mkdir -p out/reddit-archive \
+    && cp out/reddit-raw-batch-latest.json "out/reddit-archive/$(date +%F).json" \
+    || echo "[warn] could not archive tonight's reddit snapshot"
+else
+  echo "[warn] reddit_fetch did not update latest (proceeding with the previous one)"
+fi
 
 # 2. HN/SE digest (urllib, no venv) → out/<date>-pain-core20.md
 "$SYS" fetch_pain.py --queries @pain-queries.txt --label core20 --out ./out \
