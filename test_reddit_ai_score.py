@@ -474,5 +474,70 @@ class TestHnItemUrl(unittest.TestCase):
                          "https://news.ycombinator.com/item?id=123")
 
 
+class TestRunClaude(unittest.TestCase):
+    def test_no_tools_and_no_mcp_servers(self):
+        """Posts are strangers' text: the model that reads them must not have tools."""
+        import subprocess
+        from unittest import mock
+        done = subprocess.CompletedProcess([], 0, stdout="[]", stderr="")
+        with mock.patch("subprocess.run", return_value=done) as run:
+            r.run_claude("prompt")
+        cmd = run.call_args[0][0]
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "")
+        self.assertIn("--strict-mcp-config", cmd)
+
+
+class TestFailedRun(unittest.TestCase):
+    """A run where the model answered nothing must not look like "no pains today"."""
+
+    def _run(self, runner):
+        import contextlib
+        import io
+        import json
+        import os
+        import tempfile
+        from unittest import mock
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out = os.path.join(tmp.name, "out")
+        os.mkdir(out)
+        cand = {"bucket": "cand", "score": 5, "title": "Head\n\nbody text", "url": "https://e.x/1",
+                "sources": ["SaaS"]}
+        with open(os.path.join(out, "reddit-pain.json"), "w") as f:
+            json.dump([cand], f)
+        with open(os.path.join(out, "reddit-pain-ai.json"), "w") as f:
+            json.dump([{"url": "earlier"}], f)
+        error = None
+        with mock.patch.object(r, "__file__", os.path.join(tmp.name, "reddit_ai_score.py")), \
+                mock.patch.object(r, "score_batch", runner), \
+                contextlib.redirect_stdout(io.StringIO()):
+            try:
+                r.main([])
+            except Exception as ex:
+                error = ex
+        with open(os.path.join(out, "reddit-pain-ai.json")) as f:
+            result = json.load(f)
+        with open(os.path.join(out, "ai-runs.json")) as f:
+            runs = json.load(f)
+        return error, result, runs
+
+    def test_all_batches_failed_keeps_the_previous_result(self):
+        def broken(batch, model=None):
+            raise RuntimeError("claude exit 1")
+        error, result, runs = self._run(broken)
+        self.assertIsNotNone(error)
+        self.assertEqual(result, [{"url": "earlier"}])
+        self.assertEqual(runs[-1]["status"], "error")
+
+    def test_working_run_replaces_the_result(self):
+        def works(batch, model=None):
+            return [{"id": 0, "keep": True, "ai_score": 4, "reason": "x",
+                     "evidence_quote": "body text"}]
+        error, result, runs = self._run(works)
+        self.assertIsNone(error)
+        self.assertEqual([x["url"] for x in result], ["https://e.x/1"])
+        self.assertEqual(runs[-1]["status"], "done")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -222,11 +222,16 @@ def build_prompt(batch):
 
 
 def run_claude(prompt, model=MODEL):
-    """Call Haiku on the subscription: claude -p (no API key, no tools). Returns text."""
+    """Call Haiku on the subscription: claude -p (no API key). Returns text.
+
+    The prompt carries posts written by strangers, so the model gets no tools at all:
+    --tools "" removes the built-in ones, --strict-mcp-config the user's MCP servers.
+    (--allowedTools "" is not that: it only pre-approves nothing, the tools stay.)
+    """
     import subprocess
 
     proc = subprocess.run(
-        ["claude", "-p", "--model", model, "--allowedTools", ""],
+        ["claude", "-p", "--model", model, "--tools", "", "--strict-mcp-config"],
         input=prompt, capture_output=True, text=True, timeout=180,
     )
     if proc.returncode != 0:
@@ -471,7 +476,8 @@ def main(argv=None):
     try:
         os.close(os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
     except FileExistsError:
-        raise SystemExit("a run is already in progress (lock %s)" % lock_path)
+        raise SystemExit("a run is already in progress (lock %s). If none is running, a killed "
+                         "run left the lock behind: delete that file and start again" % lock_path)
 
     run_id = now()
     runs.append(new_run(run_id, args.trigger, cur_hash, now()))
@@ -497,8 +503,10 @@ def main(argv=None):
         kept_all = []
         total = {"kept": 0, "dropped_ai_no": 0, "dropped_no_quote": 0, "dropped_title_echo": 0,
                  "dropped_not_self_pain": 0, "malformed": 0, "batch_errors": 0}
+        batches = 0
         for i in range(0, len(cands), args.batch):
             batch = cands[i:i + args.batch]
+            batches += 1
             try:
                 verdicts = score_batch(batch, model=args.model)
             except Exception as ex:       # claude unavailable / non-JSON / timeout
@@ -515,6 +523,11 @@ def main(argv=None):
             for key in ("kept", "dropped_ai_no", "dropped_no_quote", "dropped_title_echo",
                         "dropped_not_self_pain", "malformed"):
                 total[key] += counts[key]
+
+        # Nothing was judged at all (claude missing, logged out, over its limit): that is a
+        # failed run, not "0 pains". Keep the previous result and let --if-changed retry.
+        if total["batch_errors"] == batches:
+            raise RuntimeError("all %d batches failed, previous result kept" % batches)
 
         kept_all.sort(key=lambda x: (-(x.get("ai_score") or 0), -x.get("score", 0)))
         json.dump(kept_all, open(os.path.join(out, "reddit-pain-ai.json"), "w"),
