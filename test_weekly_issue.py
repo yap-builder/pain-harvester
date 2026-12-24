@@ -187,5 +187,12 @@ class TestSafeUrl(unittest.TestCase):
         self.assertEqual(w.safe_url(None), "#")
 
 
+class TestMissingInput(unittest.TestCase):
+    def test_no_scoring_yet_says_what_to_run(self):
+        with self.assertRaises(SystemExit) as e:
+            w.main(["--in", "/no/such/reddit-pain-ai.json"])
+        self.assertIn("reddit_ai_score.py", str(e.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

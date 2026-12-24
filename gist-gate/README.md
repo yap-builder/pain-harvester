@@ -51,7 +51,7 @@ model calls.
 Pure standard library — no dependencies to install:
 
 ```bash
-python -m unittest test_gate -v
+python3 -m unittest test_gate -v
 ```
 
 Or with pytest, if you prefer:

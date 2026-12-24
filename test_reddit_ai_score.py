@@ -486,6 +486,16 @@ class TestRunClaude(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--tools") + 1], "")
         self.assertIn("--strict-mcp-config", cmd)
 
+    def test_reason_is_shown_when_claude_prints_it_to_stdout(self):
+        """A logged-out claude writes "Not logged in" to stdout and leaves stderr empty."""
+        import subprocess
+        from unittest import mock
+        done = subprocess.CompletedProcess([], 1, stdout="Not logged in", stderr="")
+        with mock.patch("subprocess.run", return_value=done):
+            with self.assertRaises(RuntimeError) as e:
+                r.run_claude("prompt")
+        self.assertIn("Not logged in", str(e.exception))
+
 
 class TestFailedRun(unittest.TestCase):
     """A run where the model answered nothing must not look like "no pains today"."""
@@ -513,7 +523,7 @@ class TestFailedRun(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             try:
                 r.main([])
-            except Exception as ex:
+            except (Exception, SystemExit) as ex:
                 error = ex
         with open(os.path.join(out, "reddit-pain-ai.json")) as f:
             result = json.load(f)
@@ -523,9 +533,10 @@ class TestFailedRun(unittest.TestCase):
 
     def test_all_batches_failed_keeps_the_previous_result(self):
         def broken(batch, model=None):
-            raise RuntimeError("claude exit 1")
+            raise RuntimeError("claude exit 1: Not logged in")
         error, result, runs = self._run(broken)
-        self.assertIsNotNone(error)
+        self.assertIsInstance(error, SystemExit)  # one line for the person, no traceback
+        self.assertIn("Not logged in", str(error))
         self.assertEqual(result, [{"url": "earlier"}])
         self.assertEqual(runs[-1]["status"], "error")
 

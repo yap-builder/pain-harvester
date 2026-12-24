@@ -251,6 +251,8 @@ def main(argv=None):
     ap.add_argument("--no-ai", action="store_true", help="skip Haiku grouping (identity themes)")
     args = ap.parse_args(argv)
 
+    if not os.path.exists(args.inp):
+        raise SystemExit("no %s: run reddit_ai_score.py first" % args.inp)
     pains = json.load(open(args.inp, encoding="utf-8"))
     if not pains:
         raise SystemExit("no pains in %s — run reddit_ai_score.py first" % args.inp)

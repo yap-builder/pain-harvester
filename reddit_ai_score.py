@@ -235,7 +235,9 @@ def run_claude(prompt, model=MODEL):
         input=prompt, capture_output=True, text=True, timeout=180,
     )
     if proc.returncode != 0:
-        raise RuntimeError("claude exit %d: %s" % (proc.returncode, proc.stderr.strip()[:300]))
+        # "Not logged in" and usage-limit messages arrive on stdout, stderr stays empty
+        reason = proc.stderr.strip() or proc.stdout.strip()
+        raise RuntimeError("claude exit %d: %s" % (proc.returncode, reason[:300]))
     return proc.stdout
 
 
@@ -503,7 +505,7 @@ def main(argv=None):
         kept_all = []
         total = {"kept": 0, "dropped_ai_no": 0, "dropped_no_quote": 0, "dropped_title_echo": 0,
                  "dropped_not_self_pain": 0, "malformed": 0, "batch_errors": 0}
-        batches = 0
+        batches, last_error = 0, ""
         for i in range(0, len(cands), args.batch):
             batch = cands[i:i + args.batch]
             batches += 1
@@ -516,6 +518,7 @@ def main(argv=None):
                     verdicts = score_batch(batch, model=args.model)
                 except Exception as ex2:
                     total["batch_errors"] += 1
+                    last_error = str(ex2)[:200]
                     print("  batch %d-%d: skipped (%s)" % (i, i + len(batch) - 1, str(ex2)[:120]))
                     continue
             kept, counts = merge_verdicts(batch, verdicts)
@@ -527,7 +530,8 @@ def main(argv=None):
         # Nothing was judged at all (claude missing, logged out, over its limit): that is a
         # failed run, not "0 pains". Keep the previous result and let --if-changed retry.
         if total["batch_errors"] == batches:
-            raise RuntimeError("all %d batches failed, previous result kept" % batches)
+            raise RuntimeError("nothing was scored, all %d batches failed (%s). "
+                               "out/reddit-pain-ai.json was not changed" % (batches, last_error))
 
         kept_all.sort(key=lambda x: (-(x.get("ai_score") or 0), -x.get("score", 0)))
         json.dump(kept_all, open(os.path.join(out, "reddit-pain-ai.json"), "w"),
@@ -544,6 +548,8 @@ def main(argv=None):
         print("files: out/reddit-pain-ai.json + out/reddit-pain-ai.html")
     except Exception as ex:
         finish_run(runs, run_id, "error", now(), error=str(ex)[:200])
+        if isinstance(ex, RuntimeError):  # an expected failure: one line, no traceback
+            raise SystemExit("error: %s" % ex)
         raise
     finally:
         save_runs(runs)

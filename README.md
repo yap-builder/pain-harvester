@@ -83,7 +83,8 @@ python3 weekly_issue.py
    your Claude plan. The model gets no tools: the posts it reads are strangers' text.
 5. `weekly_issue.py` builds the issue in `out/weekly/`.
 
-To see the scored list in a browser, run `python3 serve.py` and open http://127.0.0.1:8772.
+To see the scored list in a browser, run `python3 serve.py` and open http://127.0.0.1:8772
+(another port: `python3 serve.py 8080`).
 Python 3.9 or newer.
 
 Both lists are plain text: one entry per line, `#` starts a comment, the `r/` prefix is
