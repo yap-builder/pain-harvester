@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-fetch_pain.py — pain harvester for Hacker News + StackExchange.
+fetch_pain.py: pain harvester for Hacker News + StackExchange.
 
 Why: stage 1 of pain-mining (Reddit API is closed to solo devs → pivot to open sources).
 Pulls posts/comments matching pain phrases and builds a markdown digest of "pain cards"
 for review via /raw in 00-raw.
 
 Principles:
-- stdlib only (no pip) — runs on any python3, including on Hermes.
+- stdlib only (no pip): runs on any python3, including on Hermes.
 - No API keys needed. StackExchange: 300 requests/day/IP without a key (key optional, raises quota).
-- No LLM — pure extraction (judgment happens separately, in /raw).
+- No LLM: pure extraction (judgment happens separately, in /raw).
 - DATA LAW: a card = verbatim quote + URL, or it is NOT written. Nothing is invented.
 
 Examples:
@@ -191,8 +191,14 @@ def load_queries(arg):
     if not arg:
         return []
     if arg.startswith("@"):
-        with open(arg[1:], encoding="utf-8") as f:
-            return [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
+        path = arg[1:]
+        if not os.path.exists(path):
+            name = os.path.basename(path)
+            sys.exit("no %s: list your search phrases first, for example\n"
+                     "  cp pain-queries.example.txt %s   # then edit it, one phrase per line"
+                     % (path, name))
+        with open(path, encoding="utf-8") as f:
+            return [ln.strip() for ln in f if ln.strip() and not ln.strip().startswith("#")]
     return [q.strip() for q in arg.split(",") if q.strip()]
 
 

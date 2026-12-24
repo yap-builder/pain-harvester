@@ -1,0 +1,8 @@
+# Search phrases for fetch_pain.py (Hacker News + StackExchange): one per line, "#" starts a comment.
+# Copy this file to pain-queries.txt (gitignored, stays local) and edit it.
+# Phrases people use when they describe a problem work best.
+is there an easier way to
+how do you handle
+frustrated with
+what do you use for
+does anyone know a tool

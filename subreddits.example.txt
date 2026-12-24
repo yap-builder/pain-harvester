@@ -1,0 +1,6 @@
+# Subreddits for reddit_fetch.py: one name per line, "r/" prefix optional, "#" starts a comment.
+# Copy this file to subreddits.txt (gitignored, stays local) and edit it.
+# There is no built-in list: without subreddits.txt the script stops and says what to do.
+webdev
+Entrepreneur
+smallbusiness

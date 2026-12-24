@@ -9,3 +9,6 @@ __pycache__/
 METHOD.md
 DEPLOY-BRIEF.md
 docs/
+# your own lists, local only (see the *.example.txt files)
+subreddits.txt
+pain-queries.txt
