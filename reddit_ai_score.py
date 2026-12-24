@@ -486,6 +486,8 @@ def main(argv=None):
     save_runs(runs)
 
     try:
+        if not os.path.exists(args.inp):
+            raise RuntimeError("no %s: run reddit_build.py first" % args.inp)
         items = json.load(open(args.inp, encoding="utf-8"))
         reddit_cands = select_candidates(items, args.top)
         hnse_cands = []
@@ -527,11 +529,11 @@ def main(argv=None):
                         "dropped_not_self_pain", "malformed"):
                 total[key] += counts[key]
 
-        # Nothing was judged at all (claude missing, logged out, over its limit): that is a
-        # failed run, not "0 pains". Keep the previous result and let --if-changed retry.
-        if total["batch_errors"] == batches:
-            raise RuntimeError("nothing was scored, all %d batches failed (%s). "
-                               "out/reddit-pain-ai.json was not changed" % (batches, last_error))
+        # Half or more of the batches failed (claude missing, logged out, over its limit):
+        # that is a failed run, not "few pains today". Keep the previous result.
+        if total["batch_errors"] * 2 >= batches:
+            raise RuntimeError("%d of %d batches failed (%s). out/reddit-pain-ai.json was not "
+                               "changed" % (total["batch_errors"], batches, last_error))
 
         kept_all.sort(key=lambda x: (-(x.get("ai_score") or 0), -x.get("score", 0)))
         json.dump(kept_all, open(os.path.join(out, "reddit-pain-ai.json"), "w"),
@@ -539,7 +541,9 @@ def main(argv=None):
         open(os.path.join(out, "reddit-pain-ai.html"), "w", encoding="utf-8").write(
             render(kept_all, "AI pains (reddit + HN/SE) — confirmed by quote"))
 
-        finish_run(runs, run_id, "done", now(), counts=total)
+        # "partial" is not a finished run for --if-changed: the next one scores everything again
+        finish_run(runs, run_id, "partial" if total["batch_errors"] else "done", now(),
+                   counts=total)
         print("OK: input %d → ✅%d (with quote) · ❌%d AI-no · 🗑%d no quote · "
               "🪞%d title echo · 🙅%d not self-pain · ⚠️%d malformed · 💥%d errors"
               % (len(cands), total["kept"], total["dropped_ai_no"],

@@ -500,7 +500,7 @@ class TestRunClaude(unittest.TestCase):
 class TestFailedRun(unittest.TestCase):
     """A run where the model answered nothing must not look like "no pains today"."""
 
-    def _run(self, runner):
+    def _run(self, runner, posts=1, argv=(), with_input=True):
         import contextlib
         import io
         import json
@@ -513,8 +513,9 @@ class TestFailedRun(unittest.TestCase):
         os.mkdir(out)
         cand = {"bucket": "cand", "score": 5, "title": "Head\n\nbody text", "url": "https://e.x/1",
                 "sources": ["SaaS"]}
-        with open(os.path.join(out, "reddit-pain.json"), "w") as f:
-            json.dump([cand], f)
+        if with_input:
+            with open(os.path.join(out, "reddit-pain.json"), "w") as f:
+                json.dump([cand] * posts, f)
         with open(os.path.join(out, "reddit-pain-ai.json"), "w") as f:
             json.dump([{"url": "earlier"}], f)
         error = None
@@ -522,7 +523,7 @@ class TestFailedRun(unittest.TestCase):
                 mock.patch.object(r, "score_batch", runner), \
                 contextlib.redirect_stdout(io.StringIO()):
             try:
-                r.main([])
+                r.main(list(argv))
             except (Exception, SystemExit) as ex:
                 error = ex
         with open(os.path.join(out, "reddit-pain-ai.json")) as f:
@@ -538,6 +539,36 @@ class TestFailedRun(unittest.TestCase):
         self.assertIsInstance(error, SystemExit)  # one line for the person, no traceback
         self.assertIn("Not logged in", str(error))
         self.assertEqual(result, [{"url": "earlier"}])
+        self.assertEqual(runs[-1]["status"], "error")
+
+    def _fails_after(self, good):
+        calls = []
+
+        def runner(batch, model=None):
+            calls.append(1)
+            if len(calls) > good:
+                raise RuntimeError("claude exit 1: usage limit reached")
+            return [{"id": 0, "keep": True, "ai_score": 4, "reason": "x",
+                     "evidence_quote": "body text"}]
+        return runner
+
+    def test_limit_reached_early_keeps_the_previous_result(self):
+        error, result, runs = self._run(self._fails_after(1), posts=6, argv=["--batch", "1"])
+        self.assertIn("usage limit", str(error))
+        self.assertEqual(result, [{"url": "earlier"}])
+        self.assertEqual(runs[-1]["status"], "error")
+
+    def test_a_few_failed_batches_are_saved_but_retried(self):
+        error, result, runs = self._run(self._fails_after(5), posts=6, argv=["--batch", "1"])
+        self.assertIsNone(error)
+        self.assertEqual(len(result), 5)
+        self.assertEqual(runs[-1]["status"], "partial")
+        self.assertEqual(r.last_run_hash(runs), "")  # so --if-changed runs again
+
+    def test_missing_triage_file_says_what_to_run(self):
+        error, _, runs = self._run(self._fails_after(9), with_input=False)
+        self.assertIsInstance(error, SystemExit)
+        self.assertIn("reddit_build.py", str(error))
         self.assertEqual(runs[-1]["status"], "error")
 
     def test_working_run_replaces_the_result(self):
