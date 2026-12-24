@@ -61,14 +61,30 @@ Real run (2026-07-02): 157 posts -> 11 promo cut -> 39 pains with verified quote
 
 ```bash
 python3 -m venv venv && venv/bin/pip install playwright pytest && venv/bin/playwright install webkit
-cp subreddits.example.txt subreddits.txt       # then edit: your subreddits, one per line
-cp pain-queries.example.txt pain-queries.txt   # then edit: your search phrases, one per line
-venv/bin/python reddit_fetch.py    # crawl Reddit
-python3 fetch_pain.py --queries @pain-queries.txt --label core20 --out ./out   # HN + StackExchange
-python3 reddit_build.py            # triage
-python3 reddit_ai_score.py         # LLM scoring (needs `claude` CLI)
-python3 weekly_issue.py            # build the weekly issue -> out/weekly/
+cp subreddits.example.txt subreddits.txt
+cp pain-queries.example.txt pain-queries.txt
 ```
+
+Edit the two lists: your subreddits, your search phrases. Then run the steps in order:
+
+```bash
+venv/bin/python reddit_fetch.py
+python3 fetch_pain.py --queries @pain-queries.txt --label core20 --out ./out
+python3 reddit_build.py
+python3 reddit_ai_score.py
+python3 weekly_issue.py
+```
+
+1. `reddit_fetch.py` crawls Reddit.
+2. `fetch_pain.py` searches Hacker News and StackExchange. Keep the label `core20`: the
+   scoring step looks for that name.
+3. `reddit_build.py` does the triage.
+4. `reddit_ai_score.py` does the LLM scoring. It needs the `claude` CLI, logged in, and uses
+   your Claude plan. The model gets no tools: the posts it reads are strangers' text.
+5. `weekly_issue.py` builds the issue in `out/weekly/`.
+
+To see the scored list in a browser, run `python3 serve.py` and open http://127.0.0.1:8772.
+Python 3.9 or newer.
 
 Both lists are plain text: one entry per line, `#` starts a comment, the `r/` prefix is
 optional. Both are gitignored, so they stay on your machine. There are no built-in lists:
