@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "out")
@@ -85,9 +86,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 def main():
     port = int(os.environ.get("PORT") or (sys.argv[1] if len(sys.argv) > 1 else 8772))
-    httpd = http.server.ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    print("reddit-pain serve on :%d  (dir %s)" % (port, OUT))
-    httpd.serve_forever()
+    # Listen only on the addresses given (default: this machine only, not the whole LAN).
+    # Comma-separated, e.g. LISTEN_HOSTS=127.0.0.1,<your Tailscale IP> to reach it from your phone.
+    hosts = [h.strip() for h in os.environ.get("LISTEN_HOSTS", "127.0.0.1").split(",") if h.strip()]
+    servers = [http.server.ThreadingHTTPServer((h, port), Handler) for h in hosts]
+    print("reddit-pain serve on %s :%d  (dir %s)" % (", ".join(hosts), port, OUT), flush=True)
+    for s in servers[1:]:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    servers[0].serve_forever()
 
 
 if __name__ == "__main__":
