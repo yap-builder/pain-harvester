@@ -4,7 +4,7 @@
 # Now the chain is complete: reddit fetch (headless webkit) + HN/SE → build → AI-score.
 # Invoked by com.me.reddit-ai-nightly.plist at 05:15.
 set -u
-HERE="/Users/me/pain-harvester"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 cd "$HERE" || exit 1
 PY="$HERE/venv/bin/python"   # playwright (only for reddit_fetch)
 SYS=python3                  # stdlib + calls `claude` on the subscription

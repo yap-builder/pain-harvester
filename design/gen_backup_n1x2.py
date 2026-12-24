@@ -6,7 +6,7 @@ import json
 import os
 import sys
 
-WEEKLY = "/Users/me/pain-harvester/out/weekly"
+WEEKLY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "out", "weekly")
 issue = json.load(open(sys.argv[1], encoding="utf-8"))
 e = html.escape
 W = e(issue["week"])

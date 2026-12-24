@@ -1,12 +1,16 @@
 #!/bin/bash
 # reddit-pain server control (launchd): server on :8772 + smart-daily cron
-HERE="/Users/me/pain-harvester"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 LA="$HOME/Library/LaunchAgents"
 SRV=com.me.reddit-ai
 NIGHT=com.me.reddit-ai-nightly
 
 case "$1" in
   install)
+    # the two launchd plists are personal (paths, times) and not in the repo: write your own first
+    for p in "$SRV" "$NIGHT"; do
+      [ -f "$HERE/$p.plist" ] || { echo "no $HERE/$p.plist: write this launchd plist first, nothing was changed"; exit 1; }
+    done
     # take down an old manual http.server on :8772, if hanging around
     lsof -ti TCP:8772 -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null || true
     cp "$HERE/$SRV.plist"   "$LA/$SRV.plist"
